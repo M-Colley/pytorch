@@ -196,6 +196,32 @@ class TestCreateDerivative(unittest.TestCase):
         )
         self.assertSetEqual(derivative.named_gradients, set())
 
+    def test_argument_named_like_gradient(self) -> None:
+        def create_derivative(name: str, formula: str) -> None:
+            schema = FunctionSchema.parse(
+                f"func(Tensor a, Tensor {name}) -> (Tensor x, Tensor y)"
+            )
+            load_derivatives.create_derivative(
+                dataclasses.replace(DEFAULT_NATIVE_FUNCTION, func=schema),
+                formula=formula,
+                var_names=("a",),
+                available_named_gradients=["grad_x", "grad_y"],
+            )
+
+        for name, formula in (
+            ("grad", "func_backward(grad)"),
+            ("grads", "func_backward(grads[1])"),
+            ("grad_x", "func_backward(grad_x)"),
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(RuntimeError, f"argument named {name}, "),
+            ):
+                create_derivative(name, formula)
+
+        # The formula does not refer to a gradient, so there is no conflict.
+        create_derivative("grad", 'not_implemented("func")')
+
     def test_named_grads_and_indexed_grads(self) -> None:
         specification = "func(Tensor a, Tensor b) -> (Tensor x, Tensor y)"
         schema = FunctionSchema.parse(specification)

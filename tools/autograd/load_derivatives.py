@@ -203,6 +203,15 @@ def create_derivative(
         a.nctype.remove_const_ref() for a in cpp_arguments(f)
     ]
 
+    argument_names = {a.name for a in arguments}
+    for name in ("grad", "grads", *available_named_gradients):
+        if name in argument_names and re.search(IDENT_REGEX.format(name), formula):
+            raise RuntimeError(
+                f"Schema for {cpp.name(f.func)} has an argument named {name}, "
+                "but its derivative formula uses this name for a gradient. "
+                "Please use a different name in native_functions.yaml."
+            )
+
     return_names = tuple(n if n != "self" else "result" for n in cpp.return_names(f))
     return_types = tuple(
         cpp.return_type(r, symint=True).remove_const_ref() for r in f.func.returns
