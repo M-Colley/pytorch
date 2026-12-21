@@ -17,6 +17,7 @@ from torch._higher_order_ops.associative_scan import (
     associative_scan,
     associative_scan_op,
 )
+from torch._higher_order_ops.cond import cond_op
 from torch._higher_order_ops.cudagraph_conditional_nodes import (
     ControlFlowOpWarmupDispatchMode,
     CUDAGraphCaptureControlFlowOpDispatchMode,
@@ -10929,6 +10930,32 @@ def forward(self, arg0_1, arg1_1, arg2_1):
             self.assertEqual(res, (a + c, a - c))
         else:
             self.assertEqual(res, (a + 1, a - 1))
+
+    def test_cond_vmap_multiple_outputs_batched_pred(self):
+        def fn(pred, x):
+            return torch.cond(
+                pred,
+                true_fn=lambda x: (x + 1, x * 2),
+                false_fn=lambda x: (x - 1, x * 3),
+                operands=(x,),
+            )
+
+        preds = torch.tensor([True, False, True])
+        a = torch.arange(15).reshape(3, 5)
+        res = torch.vmap(fn)(preds, a)
+        p = preds.unsqueeze(-1)
+        self.assertEqual(
+            res, (torch.where(p, a + 1, a - 1), torch.where(p, a * 2, a * 3))
+        )
+
+    def test_cond_op_vmap_batched_pred_single_tensor_output(self):
+        def fn(pred, x):
+            return cond_op(pred, lambda x: x + 1, lambda x: x - 1, (x,))
+
+        preds = torch.tensor([True, False, True])
+        a = torch.arange(15).reshape(3, 5)
+        (res,) = torch.vmap(fn)(preds, a)
+        self.assertEqual(res, torch.where(preds.unsqueeze(-1), a + 1, a - 1))
 
     @parametrize("boolcond", [True, False])
     def test_vmap_vmap(self, boolcond):
