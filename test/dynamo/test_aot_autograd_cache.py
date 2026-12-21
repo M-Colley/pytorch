@@ -59,6 +59,7 @@ from torch._subclasses import FakeTensorMode
 from torch.compiler._cache import CacheArtifactManager
 from torch.fx import GraphModule
 from torch.fx.experimental.symbolic_shapes import ShapeEnv
+from torch.nn.attention import sdpa_kernel, SDPBackend
 from torch.testing._internal.common_cuda import PLATFORM_SUPPORTS_BF16
 from torch.testing._internal.common_device_type import largeTensorTest
 from torch.testing._internal.common_utils import (
@@ -3814,6 +3815,32 @@ class AOTAutogradCacheTests(CacheKeyEquivalenceMixin, InductorTestCase):
     @inductor_config.patch("fx_graph_remote_cache", False)
     @inductor_config.patch("fx_graph_cache", True)
     @functorch_config.patch({"enable_autograd_cache": True})
+    def test_sdpa_kernel_in_graph_cache_hit(self):
+        """
+        sdpa_kernel inside the compiled function traces _backend_from_string and
+        _sdpa_kernel nodes, which must not bypass AOTAutogradCache. An entry must
+        not be reused for a different backend. See #194007.
+        """
+        x = torch.randn(1, 1, 4, 8)
+
+        def run(backend):
+            def fn(x):
+                with sdpa_kernel(backend):
+                    return torch.nn.functional.scaled_dot_product_attention(x, x, x)
+
+            self._clear_dynamo_and_codecache()
+            self.assertEqual(torch.compile(fn, backend="inductor")(x), fn(x))
+            stats = counters["aot_autograd"]
+            return [stats[f"autograd_cache_{k}"] for k in ("miss", "hit", "bypass")]
+
+        self.assertEqual(run(SDPBackend.MATH), [1, 0, 0])
+        self.assertEqual(run(SDPBackend.MATH), [1, 1, 0])
+        self.assertEqual(run(SDPBackend.FLASH_ATTENTION), [2, 1, 0])
+        self.assertEqual(run(SDPBackend.FLASH_ATTENTION), [2, 2, 0])
+
+    @inductor_config.patch("fx_graph_remote_cache", False)
+    @inductor_config.patch("fx_graph_cache", True)
+    @functorch_config.patch({"enable_autograd_cache": True})
     @torch._dynamo.config.patch(capture_scalar_outputs=True)
     def test_refs_tensor_in_graph_cache_hit(self):
         """
@@ -4672,6 +4699,17 @@ class AOTAutogradCachePicklerTests(torch._dynamo.test_case.TestCase):
         config = self.default_config()
         # Should not raise BypassAOTAutogradCache
         self.gen_cache_key(fn, config, inputs=[torch.randn(4, 4)])
+
+    def test_sdpa_kernel_set_priority_in_graph_bypasses(self):
+        # With set_priority=True, _sdpa_kernel also reads the ambient priority
+        # order, which is not in the key. See #194007.
+        def fn(x):
+            with sdpa_kernel(SDPBackend.MATH, set_priority=True):
+                return torch.nn.functional.scaled_dot_product_attention(x, x, x)
+
+        config = self.default_config()
+        with self.assertRaisesRegex(BypassAOTAutogradCache, "_sdpa_kernel"):
+            self.gen_cache_key(fn, config, inputs=[torch.randn(1, 1, 4, 8)])
 
     @torch._dynamo.config.patch(capture_scalar_outputs=True)
     def test_refs_tensor_in_graph_is_cacheable(self):

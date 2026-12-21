@@ -274,6 +274,8 @@ def check_node_safe(node: Node) -> None:
         # determined by its args (the data list), which are in the graph and
         # hashed into the cache key. See #191106.
         "torch._refs.tensor",
+        # Looks up an SDPBackend by its name, which is in the graph. See #194007.
+        "torch.nn.attention._backend_from_string",
     )
     SAFE_NON_TORCH_FUNCTIONS = (
         "einops.einops.rearrange",
@@ -339,6 +341,11 @@ def check_node_safe(node: Node) -> None:
             # But if user explicitly specified cache hash - allow caching it.
             if node.meta.get("user_cache_hash", None):
                 return
+        # sdpa_kernel regions trace _sdpa_kernel(backends, set_priority). Its args
+        # are hashed into the cache key, but with set_priority=True it also reads
+        # the ambient priority order, which is not. See #194007.
+        if node.target is torch.nn.attention._sdpa_kernel and node.args[1:] == (False,):
+            return
         if isinstance(node.target, str):
             raise AssertionError(
                 f"expected node.target to not be a string, got {node.target}"
