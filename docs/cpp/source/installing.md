@@ -160,6 +160,44 @@ Also, make sure you specify the correct configuration in the `cmake --build .`
 line above.
 ```
 
+## Using CUDA
+
+Building an application with a CUDA-enabled LibTorch requires the
+[CUDA toolkit](https://developer.nvidia.com/cuda-downloads). LibTorch does not
+contain the CUDA headers, and some of its own headers include them, for example
+`c10/cuda/CUDAStream.h` and `ATen/cuda/CUDAGraph.h`. Install the toolkit in the
+CUDA version of your LibTorch and make sure that `nvcc` is on your `PATH`.
+
+The `CMakeLists.txt` from the minimal example does not need any changes.
+`find_package(Torch)` finds the toolkit through `nvcc`, and `TORCH_LIBRARIES`
+adds its headers and libraries to your application. For example, this
+`example-app.cpp` uses both PyTorch and the CUDA runtime API:
+
+```cpp
+#include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAStream.h>
+#include <torch/torch.h>
+#include <iostream>
+
+int main() {
+  torch::Tensor tensor = torch::rand({2, 3}, torch::kCUDA);
+  // CUDAStream converts to the cudaStream_t of the CUDA runtime API.
+  c10::cuda::CUDAStream stream = c10::cuda::getCurrentCUDAStream();
+  C10_CUDA_CHECK(cudaStreamSynchronize(stream));
+  std::cout << tensor << std::endl;
+}
+```
+
+See {doc}`api/cuda/index` for the CUDA classes of the C++ API.
+
+```{tip}
+
+If CMake reports that it cannot find the CUDA libraries, `nvcc` is not on your
+`PATH`. If the compiler cannot find `cuda_runtime_api.h` or
+`c10/cuda/impl/cuda_cmake_macros.h`, you are most likely using the CPU-only
+LibTorch, which does not support the CUDA headers.
+```
+
 ## System Requirements
 
 To ensure smooth installation and usage of LibTorch, please ensure your system
