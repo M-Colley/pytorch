@@ -10,13 +10,9 @@ import torch
 import torch.fx.traceback as fx_traceback
 import torch.utils._pytree as pytree
 from torch._C import DispatchKey
-from torch._C._functorch import (
-    _add_batch_dim,
-    get_unwrapped,
-    is_batchedtensor,
-    maybe_get_bdim,
-)
+from torch._C._functorch import _add_batch_dim
 from torch._functorch.utils import exposed_in
+from torch._functorch.vmap import unwrap_batched
 from torch._higher_order_ops.utils import (
     _fake_mode_handler,
     _maybe_run_with_interpreter,
@@ -772,21 +768,18 @@ def cond_batch_rule(interpreter, pred, true_fn, false_fn, inputs):
             f"Cond inputs must be a list of tensors, got {[type(i) for i in inputs]}"
         )
 
-    pred_is_batched = isinstance(pred, torch.Tensor) and is_batchedtensor(pred)
-    pred_ = get_unwrapped(pred) if pred_is_batched else pred
+    lvl = interpreter.level()
+    (pred_, tensors), (pred_bdim, in_dims) = unwrap_batched((pred, tuple(inputs)), lvl)
 
-    # unbatched tensors are not vmapped
-    tensors, in_dims = zip(
-        *[
-            (get_unwrapped(t), maybe_get_bdim(t)) if is_batchedtensor(t) else (t, None)
-            for t in inputs
-        ]
-    )
+    # Same as the C++ batching rules: skip a level that batches none of the inputs.
+    if pred_bdim is None and all(bdim is None for bdim in in_dims):
+        with interpreter.lower():
+            return cond_op(pred, true_fn, false_fn, inputs)
 
-    if pred_is_batched:
+    if pred_bdim is not None:
         # prepend "pred" and vmap everything
         tensors = (pred_,) + tensors
-        in_dims = (0,) + in_dims
+        in_dims = (pred_bdim,) + in_dims
 
         def fn(p, *args):
             t = true_fn(*args)
@@ -807,5 +800,4 @@ def cond_batch_rule(interpreter, pred, true_fn, false_fn, inputs):
 
     if not isinstance(result, tuple):
         result = (result,)
-    lvl = interpreter.level()
     return tuple(_add_batch_dim(r, 0, lvl) for r in result)

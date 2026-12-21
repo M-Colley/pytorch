@@ -10947,6 +10947,61 @@ def forward(self, arg0_1, arg1_1, arg2_1):
         res = torch.vmap(wrapper)(a)
         self.assertEqual(res, a + 1)
 
+    @parametrize("pred_level", ["none", "inner", "outer", "both"])
+    @parametrize("x_level", ["inner", "outer", "both"])
+    def test_cond_nested_vmap(self, pred_level, x_level):
+        # level -> (in_dim of the inner vmap, in_dim of the outer vmap)
+        in_dims = {
+            "none": (None, None),
+            "inner": (0, None),
+            "outer": (None, 0),
+            "both": (0, 0),
+        }
+
+        def nested_vmap(select):
+            # z maps both levels, so a level may batch neither pred nor x.
+            dims = zip(in_dims[pred_level], in_dims[x_level], (0, 0))
+            for d in dims:
+                select = torch.vmap(select, in_dims=d)
+            return select(pred, x, z)
+
+        pred = {
+            "none": torch.tensor(False),
+            "both": torch.tensor([[True, False], [False, False]]),
+        }.get(pred_level, torch.tensor([True, False]))
+        x = torch.arange(4.0).reshape(2, 2) if x_level == "both" else torch.arange(2.0)
+        z = torch.arange(4.0).reshape(2, 2) * 10
+
+        res = nested_vmap(
+            lambda pred, x, z: (
+                torch.cond(pred, lambda x: x + 100, lambda x: x - 100, (x,)) + z
+            )
+        )
+        expected = nested_vmap(
+            lambda pred, x, z: torch.where(pred, x + 100, x - 100) + z
+        )
+        self.assertEqual(res, expected)
+
+    def test_cond_nested_vmap_operands_at_different_levels(self):
+        def fn(x, y):
+            return torch.cond(
+                torch.tensor(True), lambda x, y: x * y, lambda x, y: x - y, (x, y)
+            )
+
+        x = torch.arange(6).reshape(2, 3)
+        y = torch.tensor([10, 20])
+        res = torch.vmap(torch.vmap(fn, in_dims=(None, 0)), in_dims=(0, None))(x, y)
+        self.assertEqual(res, x[:, None] * y[:, None])
+
+    def test_cond_vmap_pred_in_dim(self):
+        def fn(pred, x):
+            return torch.cond(pred, lambda x: x + 1, lambda x: x - 1, (x,))
+
+        pred = torch.tensor([[True, False, True]])
+        x = torch.arange(6).reshape(3, 2)
+        res = torch.vmap(fn, in_dims=(1, 0))(pred, x)
+        self.assertEqual(res, torch.where(pred.T, x + 1, x - 1))
+
     def test_cond_trace_set__and_mutate_input(self):
         def f(a, tmp):
             a_view = a.view(-1)
