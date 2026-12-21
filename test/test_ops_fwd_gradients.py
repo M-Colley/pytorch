@@ -152,7 +152,6 @@ class TestFwdGradients(TestGradients):
             skip("native_batch_norm"),
             skip("_native_batch_norm_legit"),
             skip("_batch_norm_with_update"),
-            skip("nn.functional.scaled_dot_product_attention"),
             xfail("bernoulli"),
             xfail("logcumsumexp", dtypes=(torch.complex128,)),
             xfail("nn.functional.feature_alpha_dropout", variant_name="with_train"),

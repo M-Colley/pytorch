@@ -17754,7 +17754,7 @@ op_db: list[OpInfo] = [
         dtypes=floating_types_and(torch.float16, torch.bfloat16),
         dtypesIfXPU=floating_types_and(torch.float16, torch.bfloat16, torch.int8, torch.uint8),
         supports_out=False,
-        supports_forward_ad=False,
+        supports_forward_ad=True,
         supports_fwgrad_bwgrad=True,
         check_batched_forward_grad=False,
         decorators=[DecorateInfo(toleranceOverride(
@@ -17784,6 +17784,9 @@ op_db: list[OpInfo] = [
             # When changing input from Tensor to CompositeCompliantTensor, input.requires_grad() changes from true to false
             DecorateInfo(unittest.skip("Skipped!"), 'TestCompositeCompliance', 'test_backward',
                          device_type='cpu'),
+            # The math implementation adds attn_mask in-place, which fails if only the tangent
+            # of attn_mask is a CompositeCompliantTensor
+            DecorateInfo(unittest.expectedFailure, 'TestCompositeCompliance', 'test_forward_ad'),
             # OpInfo was implemented with a lambda
             DecorateInfo(unittest.skip("Skipped!"), 'TestNormalizeOperators', 'test_normalize_operator_exhaustive'),
             # TODO Need to understand what this is testing and why it doesn't work
@@ -17846,9 +17849,11 @@ op_db: list[OpInfo] = [
         supports_autograd=True,
         supports_gradgrad=False,
         supports_fwgrad_bwgrad=False,
-        supports_forward_ad=False,
+        supports_forward_ad=True,
         supports_scripting=False,
         check_batched_forward_grad=False,
+        # Only the first output is differentiable
+        gradcheck_wrapper=lambda op, *args, **kwargs: op(*args, **kwargs)[0],
         supports_cow_input_no_materialize_forward=False,
         decorators=[onlyCPU],
     ),

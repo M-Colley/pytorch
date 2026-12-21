@@ -351,6 +351,112 @@ def batch_norm_backward(
     )
 
 
+# The fused attention kernels have no forward AD formula. The decompositions below
+# replace them with the math implementation. The other outputs are only inputs of
+# the backward of the fused kernels, which is not used here, so they are empty.
+def _attention_math(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    attn_mask: Tensor | None,
+    dropout_p: float,
+    is_causal: bool,
+    scale: float | None,
+) -> tuple[Tensor, Tensor]:
+    output, _ = torch._scaled_dot_product_attention_math(
+        query,
+        key,
+        value,
+        attn_mask,
+        dropout_p,
+        is_causal,
+        scale=scale,
+        enable_gqa=query.size(-3) != key.size(-3),
+    )
+    return output, torch.empty([0], dtype=query.dtype, device=query.device)
+
+
+@register_decomposition_for_jvp(aten._scaled_dot_product_flash_attention_for_cpu)
+def _scaled_dot_product_flash_attention_for_cpu(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    dropout_p: float,
+    is_causal: bool,
+    attn_mask: Tensor | None,
+    scale: float | None,
+) -> tuple[Tensor, Tensor]:
+    return _attention_math(query, key, value, attn_mask, dropout_p, is_causal, scale)
+
+
+@register_decomposition_for_jvp(aten._scaled_dot_product_efficient_attention)
+def _scaled_dot_product_efficient_attention(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    attn_bias: Tensor | None,
+    compute_log_sumexp: bool,
+    dropout_p: float,
+    is_causal: bool,
+    scale: float | None,
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    output, empty = _attention_math(
+        query, key, value, attn_bias, dropout_p, is_causal, scale
+    )
+    return output, empty, empty, empty
+
+
+@register_decomposition_for_jvp(aten._scaled_dot_product_flash_attention)
+def _scaled_dot_product_flash_attention(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    dropout_p: float,
+    is_causal: bool,
+    return_debug_mask: bool,
+    scale: float | None,
+) -> tuple[Tensor, Tensor, Tensor, Tensor, int, int, Tensor, Tensor, Tensor]:
+    output, empty = _attention_math(
+        query, key, value, None, dropout_p, is_causal, scale
+    )
+    return output, empty, empty, empty, 0, 0, empty, empty, empty
+
+
+@register_decomposition_for_jvp(aten._scaled_dot_product_cudnn_attention)
+def _scaled_dot_product_cudnn_attention(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    attn_bias: Tensor | None,
+    compute_log_sumexp: bool,
+    dropout_p: float,
+    is_causal: bool,
+    return_debug_mask: bool,
+    scale: float | None,
+) -> tuple[Tensor, Tensor, Tensor, Tensor, int, int, Tensor, Tensor, Tensor]:
+    output, empty = _attention_math(
+        query, key, value, attn_bias, dropout_p, is_causal, scale
+    )
+    return output, empty, empty, empty, 0, 0, empty, empty, empty
+
+
+@register_decomposition_for_jvp(aten._scaled_dot_product_fused_attention_overrideable)
+def _scaled_dot_product_fused_attention_overrideable(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    attn_bias: Tensor | None,
+    dropout_p: float,
+    is_causal: bool,
+    return_debug_mask: bool,
+    scale: float | None,
+) -> tuple[Tensor, Tensor, Tensor, Tensor, int, int, Tensor, Tensor, Tensor]:
+    output, empty = _attention_math(
+        query, key, value, attn_bias, dropout_p, is_causal, scale
+    )
+    return output, empty, empty, empty, 0, 0, empty, empty, empty
+
+
 _register_jit_decomposition_for_jvp(torch.ops.aten.trace.default, use_python=True)
 _register_jit_decomposition_for_jvp(torch.ops.aten.nll_loss_backward.default)
 _register_jit_decomposition_for_jvp(torch.ops.aten.nll_loss2d_backward.default)
@@ -364,3 +470,18 @@ _register_jit_decomposition_for_jvp(torch.ops.aten.native_batch_norm_backward.de
 _register_jit_decomposition_for_jvp(torch.ops.aten.cudnn_batch_norm_backward.default)
 _register_jit_decomposition_for_jvp(torch.ops.aten.batch_norm_backward.default)
 _register_jit_decomposition_for_jvp(torch.ops.aten.miopen_batch_norm_backward.default)
+_register_jit_decomposition_for_jvp(
+    torch.ops.aten._scaled_dot_product_flash_attention_for_cpu.default
+)
+_register_jit_decomposition_for_jvp(
+    torch.ops.aten._scaled_dot_product_efficient_attention.default
+)
+_register_jit_decomposition_for_jvp(
+    torch.ops.aten._scaled_dot_product_flash_attention.default
+)
+_register_jit_decomposition_for_jvp(
+    torch.ops.aten._scaled_dot_product_cudnn_attention.default
+)
+_register_jit_decomposition_for_jvp(
+    torch.ops.aten._scaled_dot_product_fused_attention_overrideable.default
+)

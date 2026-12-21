@@ -2789,6 +2789,37 @@ class TestSDPAGeneric(NNTestCase):
                              ):
                 raise AssertionError("gradcheck failed for scaled_dot_product_attention")
 
+    @parametrize("name,mask_name,op_kwargs", [
+        ("flash_attention_for_cpu", "attn_mask", {}),
+        ("flash_attention", None, {}),
+        ("efficient_attention", "attn_bias", {"compute_log_sumexp": True}),
+        ("cudnn_attention", "attn_bias", {"compute_log_sumexp": True}),
+        ("fused_attention_overrideable", "attn_bias", {}),
+    ], name_fn=lambda name, *_: name)
+    def test_fused_attention_forward_ad(self, device, name, mask_name, op_kwargs):
+        # Forward AD replaces the fused op with the math implementation, so the
+        # device does not have to support the op. See #128971.
+        fused_op = getattr(torch.ops.aten, f"_scaled_dot_product_{name}")
+
+        def fused(query, key, value, mask=None, **kwargs):
+            if mask_name is not None:
+                kwargs[mask_name] = mask
+            return fused_op(query, key, value, **op_kwargs, **kwargs)[0]
+
+        def math(query, key, value, mask=None, **kwargs):
+            return torch._scaled_dot_product_attention_math(query, key, value, mask, **kwargs)[0]
+
+        def check(*inputs, **kwargs):
+            tangents = tuple(torch.randn_like(x) for x in inputs)
+            actual = torch.func.jvp(partial(fused, **kwargs), inputs, tangents)
+            expected = torch.func.jvp(partial(math, **kwargs), inputs, tangents)
+            self.assertEqual(actual, expected)
+
+        qkv = [torch.randn(2, 4, 5, 8, device=device) for _ in range(3)]
+        check(*qkv, is_causal=True, scale=0.3)
+        if mask_name is not None:
+            check(*qkv, torch.randn(2, 4, 5, 5, device=device))
+
     @parametrize("kernel", [SDPBackend.MATH])
     def test_scaled_dot_product_attention_math_with_negative_scale(self, device, kernel: SDPBackend):
         # https://github.com/pytorch/pytorch/issues/105190.
