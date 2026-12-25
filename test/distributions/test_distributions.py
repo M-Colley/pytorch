@@ -4338,6 +4338,24 @@ class TestDistributionsDevice(DistributionsTestCase):
             invalid_sample = torch.cat([sample, sample.new_ones(1, dim)], dim=0)
             self.assertRaises(ValueError, lambda: lkj.log_prob(invalid_sample))
 
+    @set_default_dtype_if_supported(torch.double)
+    def test_lkj_cholesky_sample_marginals(self):
+        set_rng_seed(0)
+        for dim in range(2, 6):
+            concentration = torch.tensor([0.5, 1.0, 3.0])
+            L = LKJCholesky(dim, concentration).sample((50000,))
+            row, col = torch.tril_indices(dim, dim, -1)
+            variances = (L @ L.mT)[..., row, col].var(0)
+            # (r + 1) / 2 ~ Beta(a, a) with a = concentration - 1 + dim / 2
+            # for every off-diagonal element r of the correlation matrix.
+            expected = 1 / (2 * concentration - 1 + dim)
+            self.assertEqual(
+                variances,
+                expected.unsqueeze(-1).expand_as(variances),
+                atol=0,
+                rtol=0.05,
+            )
+
     @expectedFailureMPS
     def test_independent_shape(self):
         for Dist, params in _get_examples():
